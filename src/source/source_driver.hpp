@@ -75,10 +75,11 @@ protected:
 #endif
   std::thread point_cloud_process_thread_;
   bool to_exit_process_;
+  bool device_info_logged_;
 };
 
 SourceDriver::SourceDriver(SourceType src_type)
-  : Source(src_type), to_exit_process_(false)
+  : Source(src_type), to_exit_process_(false), device_info_logged_(false)
 {
 }
 
@@ -252,6 +253,19 @@ void SourceDriver::processPointCloud()
 {
   while (!to_exit_process_)
   {
+    if (!device_info_logged_)
+    {
+      DeviceInfo info;
+      if (driver_ptr_ && driver_ptr_->getDeviceInfo(info))
+      {
+        RS_INFO << "Device DIFOP extrinsic (LiDAR -> IMU): "
+                << "T=[" << info.x << ", " << info.y << ", " << info.z << "], "
+                << "Q=[" << info.qx << ", " << info.qy << ", " << info.qz << ", " << info.qw << "]"
+                << RS_REND;
+        device_info_logged_ = true;
+      }
+    }
+
     std::shared_ptr<LidarPointCloudMsg> msg = point_cloud_queue_.popWait(1000);
     if (msg.get() == NULL)
     {
