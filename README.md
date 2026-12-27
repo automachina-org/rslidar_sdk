@@ -143,6 +143,13 @@ ros2 launch rslidar_sdk start.py
 
 Another version of start.py may be used, since it is different on different versios of ROS2. For example, elequent_start.py is used instead for ROS2 elequent.
 
+### Airy IMU units
+
+For `RSAIRY`, the ROS 1 and ROS 2 publishers convert the driver's acceleration
+from g to m/s² (1 g = 9.80665 m/s²). Angular velocity is already in rad/s.
+If a downstream node previously converted `/rslidar_imu_data` from g, remove
+that conversion to avoid scaling the acceleration twice.
+
 ## 5 Introduction to parameters
 
 To change behaviors of rslidar_sdk, change its parameters. please read the following links for detail information.

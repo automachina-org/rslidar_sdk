@@ -34,6 +34,8 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "source/source.hpp"
 
+#include <atomic>
+
 #include <rs_driver/api/lidar_driver.hpp>
 #include <rs_driver/utility/sync_queue.hpp>
 
@@ -74,12 +76,12 @@ protected:
   std::thread imu_data_process_thread_;
 #endif
   std::thread point_cloud_process_thread_;
-  bool to_exit_process_;
+  std::atomic<bool> to_exit_process_;
   bool device_info_logged_;
 };
 
 SourceDriver::SourceDriver(SourceType src_type)
-  : Source(src_type), to_exit_process_(false), device_info_logged_(false)
+  : Source(src_type), to_exit_process_(true), device_info_logged_(false)
 {
 }
 
@@ -157,11 +159,9 @@ inline void SourceDriver::init(const YAML::Node& config)
       std::bind(&SourceDriver::putPointCloud, this, std::placeholders::_1));
   driver_ptr_->regExceptionCallback(
       std::bind(&SourceDriver::putException, this, std::placeholders::_1));
-  point_cloud_process_thread_ = std::thread(std::bind(&SourceDriver::processPointCloud, this));
 
 #ifdef ENABLE_IMU_DATA_PARSE
   driver_ptr_->regImuDataCallback(std::bind(&SourceDriver::getImuData, this),std::bind(&SourceDriver::putImuData, this, std::placeholders::_1));
-  imu_data_process_thread_ = std::thread(std::bind(&SourceDriver::processImuData, this));
 #endif
 
   if (!driver_ptr_->init(driver_param))
@@ -173,6 +173,15 @@ inline void SourceDriver::init(const YAML::Node& config)
 
 inline void SourceDriver::start()
 {
+  if (!to_exit_process_.exchange(false))
+  {
+    return;
+  }
+
+  point_cloud_process_thread_ = std::thread(std::bind(&SourceDriver::processPointCloud, this));
+#ifdef ENABLE_IMU_DATA_PARSE
+  imu_data_process_thread_ = std::thread(std::bind(&SourceDriver::processImuData, this));
+#endif
   driver_ptr_->start();
 }
 
@@ -183,10 +192,26 @@ inline SourceDriver::~SourceDriver()
 
 inline void SourceDriver::stop()
 {
-  driver_ptr_->stop();
+  // Both NodeManager and the destructor call stop().
+  if (to_exit_process_.exchange(true))
+  {
+    return;
+  }
 
-  to_exit_process_ = true;
-  point_cloud_process_thread_.join();
+  if (driver_ptr_)
+  {
+    driver_ptr_->stop();
+  }
+  if (point_cloud_process_thread_.joinable())
+  {
+    point_cloud_process_thread_.join();
+  }
+#ifdef ENABLE_IMU_DATA_PARSE
+  if (imu_data_process_thread_.joinable())
+  {
+    imu_data_process_thread_.join();
+  }
+#endif
 }
 
 inline std::shared_ptr<LidarPointCloudMsg> SourceDriver::getPointCloud(void)

@@ -216,6 +216,8 @@ inline void DestinationPacketRos::sendPacket(const Packet& msg)
 
 #ifdef ROS2_FOUND
 #include "rslidar_msg/msg/rslidar_packet.hpp"
+#include <atomic>
+#include <chrono>
 #include <rclcpp/rclcpp.hpp>
 #include <sstream>
 
@@ -247,8 +249,12 @@ public:
   virtual void init(const YAML::Node& config);
 
   SourcePacketRos();
+  ~SourcePacketRos() override { stop(); }
+  void start() override;
+  void stop() override;
 
 private:
+  std::atomic<bool> stop_subscription_{true};
   void spin();
   void putPacket(const rslidar_msg::msg::RslidarPacket::SharedPtr msg) const;
   std::thread subscription_spin_thread_;
@@ -260,7 +266,7 @@ SourcePacketRos::SourcePacketRos()
   : SourceDriver(SourceType::MSG_FROM_ROS_PACKET)
 {
 }
-void SourcePacketRos::spin(){rclcpp::spin(node_ptr_);}  
+
 void SourcePacketRos::init(const YAML::Node& config)
 {
   SourceDriver::init(config);
@@ -276,8 +282,37 @@ void SourcePacketRos::init(const YAML::Node& config)
   node_ptr_.reset(new rclcpp::Node(node_name.str()));
   pkt_sub_ = node_ptr_->create_subscription<rslidar_msg::msg::RslidarPacket>(ros_recv_topic, 100, 
       std::bind(&SourcePacketRos::putPacket, this, std::placeholders::_1));
-  subscription_spin_thread_ = std::thread(std::bind(&SourcePacketRos::spin,this));
-} 
+}
+
+void SourcePacketRos::start()
+{
+  SourceDriver::start();
+  if (stop_subscription_.exchange(false))
+  {
+    subscription_spin_thread_ = std::thread(&SourcePacketRos::spin, this);
+  }
+}
+
+void SourcePacketRos::spin()
+{
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node_ptr_);
+  while (rclcpp::ok() && !stop_subscription_)
+  {
+    executor.spin_once(std::chrono::milliseconds(100));
+  }
+}
+
+void SourcePacketRos::stop()
+{
+  // Finish callbacks before stopping the driver they feed.
+  stop_subscription_ = true;
+  if (subscription_spin_thread_.joinable())
+  {
+    subscription_spin_thread_.join();
+  }
+  SourceDriver::stop();
+}
 
 void SourcePacketRos::putPacket(const rslidar_msg::msg::RslidarPacket::SharedPtr msg) const
 {
